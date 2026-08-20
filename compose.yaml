@@ -1,0 +1,90 @@
+# Serviços do Organizador de Arquivos (Go) — Docker Compose ou Podman Compose.
+name: organize-files-go
+
+# CLI:
+#   docker compose run --rm cli --source ~/Downloads --destination ~/Organizados --dry-run
+#
+# Interface gráfica (Linux com X11/XWayland):
+#   xhost +local:                    # uma vez por sessão gráfica
+#   docker compose up app
+#
+# Testes:
+#   docker compose run --rm tests
+#
+# O código-fonte é montado em /app e recompilado a cada execução (o cache de
+# módulos e de build fica em volumes nomeados, então não é preciso reconstruir
+# a imagem ao mudar o código).
+
+services:
+  app:
+    build: .
+    image: organizer:local
+    environment:
+      DISPLAY: "${DISPLAY:-:0}"
+      HOME: "${HOME}"
+      XDG_RUNTIME_DIR: "/tmp/xdg-runtime"
+      FONTCONFIG_CACHE_DIR: "/tmp/fontconfig-cache"
+    volumes:
+      - .:/app
+      - ./.cache/go-mod:/tmp/gomodcache
+      - ./.cache/go-build:/tmp/gocache
+      - /tmp/.X11-unix:/tmp/.X11-unix:ro
+      # home do host montado no mesmo caminho: pastas escolhidas na interface
+      # são idênticas às do host
+      - "${HOME}:${HOME}"
+    working_dir: /app
+    user: "${UID:-1000}:${GID:-1000}"
+    command:
+      - /bin/sh
+      - -c
+      - go build -o /usr/local/bin/organizer-gui ./cmd/organizer-gui && mkdir -p "$$XDG_RUNTIME_DIR" "$$FONTCONFIG_CACHE_DIR" && chmod 700 "$$XDG_RUNTIME_DIR" && exec /usr/local/bin/organizer-gui
+
+  cli:
+    build: .
+    image: organizer:local
+    environment:
+      HOME: "/tmp"
+    volumes:
+      - .:/app
+      - ./.cache/go-mod:/tmp/gomodcache
+      - ./.cache/go-build:/tmp/gocache
+    working_dir: /app
+    user: "${UID:-1000}:${GID:-1000}"
+    command: ["go", "run", "./cmd/organizer"]
+
+  tests:
+    build: .
+    image: organizer:local
+    environment:
+      HOME: "/tmp"
+    volumes:
+      - .:/app
+      - ./.cache/go-mod:/tmp/gomodcache
+      - ./.cache/go-build:/tmp/gocache
+    working_dir: /app
+    user: "${UID:-1000}:${GID:-1000}"
+    command:
+      - /bin/sh
+      - -c
+      - go vet ./... && go test ./...
+
+
+  # Empacotamento: gera dist/Organizador-de-Arquivos-<versão>-x86_64.AppImage
+  #   docker compose run --rm build-appimage
+  build-appimage:
+    build: .
+    image: organizer:local
+    environment:
+      HOME: "/tmp"
+      OUT_DIR: "/dist"
+    volumes:
+      - .:/app
+      - ./.cache/go-mod:/tmp/gomodcache
+      - ./.cache/go-build:/tmp/gocache
+      - ./dist:/dist
+    working_dir: /app
+    user: "${UID:-1000}:${GID:-1000}"
+    command:
+      - /bin/sh
+      - -c
+      - sh packaging/appimage/build_appimage.sh

@@ -1,0 +1,118 @@
+# Organizador de Arquivos (Go)
+
+Port completo para **Go** do organizador de arquivos (a versão Python original
+está em `Projetos/Python-Projects/organize-files`). Organiza uma pasta inteira
+por categorias (`imagens/`, `textos/`, `vídeo/`, `código/`...), remove
+**duplicados por hash de conteúdo** e limpa pastas vazias — com CLI e interface
+gráfica multiplataforma (Fyne), tudo executável em Docker/Podman sem instalar
+nada no host.
+
+## Funcionalidades
+
+- **Varredura única** da árvore (`filepath.WalkDir`), links simbólicos ignorados
+  (evita loops e fuga da origem).
+- **Deduplicação real**: hash SHA-256 em paralelo (goroutines + worker pool).
+- **Índice persistente do destino** (manifesto JSON com escrita atômica):
+  arquivos não alterados reutilizam o hash — análises seguintes quase
+  instantâneas.
+- **Pré-visualização**: o plano é montado antes de executar; nada muda no disco
+  até a confirmação. Cancelamento a qualquer momento (contexto).
+- **Lixeira do sistema** (XDG Trash no Linux, `~/.Trash` no macOS) com
+  **fallback seguro** para `destino/.lixeira-organizador/` — exclusão definitiva
+  só no modo `--permanent-delete`, com confirmação na GUI.
+- Colisões de nome resolvidas com `nota (2).txt`; duplicados internos mantêm o
+  arquivo **mais antigo**; contra o destino, mantém-se a cópia do destino.
+- Falhas isoladas por operação (uma nunca aborta as demais).
+
+## Estrutura
+
+```
+cmd/organizer          # CLI
+cmd/organizer-gui      # interface gráfica (Fyne)
+internal/core          # motor: categorias, varredura, hashing, índice, plano, execução
+internal/fsutil        # operações de arquivo seguras (rename/copy, nomes únicos)
+internal/trash         # lixeira do sistema + lixeira local (fallback)
+internal/gui           # janela principal (Fyne)
+```
+
+Fluxo: **Analisar** (varre origem → atualiza índice do destino → monta plano
+com hashes em paralelo) → **revisar pré-visualização** → **Executar** (mover →
+duplicados p/ lixeira → pastas → limpeza), sempre com progresso e cancelamento.
+
+## Como executar (recomendado: contêiner, nada instalado no host)
+
+```bash
+# CLI (automação)
+docker compose run --rm cli --source ~/Downloads --destination ~/Organizados --dry-run
+docker compose run --rm cli --source ~/Downloads --destination ~/Organizados --yes
+
+# Interface gráfica (Linux com X11/XWayland)
+xhost +local:
+docker compose up app
+
+# Testes
+docker compose run --rm tests
+```
+
+Se o seu UID/GID não for 1000, exporte antes: `export UID=$(id -u) GID=$(id -g)`.
+
+### Nativo (opcional)
+
+```bash
+go build ./cmd/organizer ./cmd/organizer-gui
+./organizer --help
+```
+
+## CLI
+
+```
+organizer --source <origem> --destination <destino> [opções]
+```
+
+Opções: `--no-dedup`, `--permanent-delete`, `--same-name-only`,
+`--keep-unknown`, `--keep-empty-dirs`, `--no-leftover-move`,
+`--clean-dep-dirs`, `--no-extension-subfolders`, `--dry-run`, `--yes`,
+`--log-file ARQUIVO`, `--version`.
+
+## Segurança
+
+- A análise nunca altera o disco — primeiro o plano, depois a execução.
+- Lixeira do sistema por padrão; se indisponível (ex.: outra partição), o item
+  vai para `destino/.lixeira-organizador/` — nunca é apagado à força.
+- Validações impedem origem = destino, destino dentro da origem (loop) e
+  origem dentro do destino. A pasta de origem em si nunca é removida.
+- Índice do destino gravado com substituição atômica.
+
+## Empacotamento (AppImage)
+
+Gera um AppImage autocontido (Python e PySide6 **não** são necessários — o
+Go compila tudo em um binário estático, e o Fyne/GLFW é embutido):
+
+```bash
+docker compose run --rm build-appimage
+# artefato: dist/Organizador-de-Arquivos-<versão>-x86_64.AppImage
+```
+
+O AppImage roda sem instalar nada:
+
+```bash
+chmod +x dist/Organizador-de-Arquivos-*.AppImage
+./dist/Organizador-de-Arquivos-*.AppImage
+```
+
+Validação headless: `xvfb-run -a ./dist/*.AppImage --appimage-extract-and-run --smoke-test`
+
+O workflow de CI (`.github/workflows/build.yml`) constrói o AppImage, roda os
+testes e o smoke test, e em push de tags `v*` publica o artefato em um GitHub
+Release com notas geradas automaticamente.
+
+## Testes
+
+```bash
+docker compose run --rm tests    # go vet + go test ./...
+```
+
+Cobrem categorização, hashing, operações de arquivo, índice, planejador
+(duplicados, colisões, validações), executor (isolamento de falhas, ordem) e
+execução ponta a ponta em diretórios temporários, além de um teste da janela
+principal (driver headless do Fyne).

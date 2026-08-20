@@ -1,0 +1,15 @@
+# Binários compilados localmente
+organizer
+organizer-gui
+*.exe
+
+# Ferramentas/IDE
+.idea/
+.vscode/
+.DS_Store
+
+# Cache do Go (bind mounts locais)
+.cache/
+
+# Artefatos de empacotamento
+dist/
